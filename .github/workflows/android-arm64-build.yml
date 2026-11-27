@@ -1,0 +1,220 @@
+name: Android arm64-v8a build (MiMo-ASR prototype)
+
+# Prototype build for MiMo-V2.5-ASR on-device feasibility study (SRS Q1 gate).
+# Route A: static `crispasr` CLI executable for arm64-v8a
+#          (adb push to /data/local/tmp, run via adb shell).
+# Route B: official build-android.sh -> libcrispasr.so
+#          (form-factor check for future Flutter/JNI FFI integration).
+# CPU baseline only (GGML_VULKAN=OFF) per prototype SRS section 7.1.
+# Note: input conditions use `!= false` so push-triggered runs (no inputs
+# context) execute every step, while dispatch runs can still toggle them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_cli:
+        description: 'Route A: cross-compile static CLI binary'
+        type: boolean
+        default: true
+      build_so:
+        description: 'Route B: official build-android.sh libcrispasr.so'
+        type: boolean
+        default: true
+      qemu_smoke:
+        description: 'Best-effort qemu-aarch64 --version / --list-backends smoke'
+        type: boolean
+        default: true
+  push:
+    # Self-bootstrap: first push of this workflow file to the ci/android-arm64
+    # branch starts the run without needing workflow-dispatch permissions.
+    branches: [ci/android-arm64]
+
+permissions:
+  contents: write
+
+jobs:
+  android-arm64:
+    name: Android arm64-v8a (NDK r27c, CPU)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout (submodules recursive)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up NDK r27c
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r27c
+
+      - name: Record toolchain info
+        run: |
+          set -e
+          echo "ANDROID_NDK_HOME=$ANDROID_NDK_HOME"
+          cat "$ANDROID_NDK_HOME/source.properties"
+          cmake --version | head -1
+          echo "nproc=$(nproc)"
+          git rev-parse HEAD
+          cat VERSION || true
+
+      # ---------------- Route A: static CLI (main line, SRS FR-02) ----------------
+      - name: 'Route A: configure static CLI build'
+        if: ${{ inputs.build_cli != false }}
+        run: |
+          set -ex
+          cmake -S . -B build-android-cli \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM=android-24 \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DCRISPASR_BUILD_EXAMPLES=ON \
+            -DCRISPASR_BUILD_TESTS=OFF \
+            -DCRISPASR_OPUS_FETCH=ON
+
+      - name: 'Route A: build crispasr CLI target'
+        if: ${{ inputs.build_cli != false }}
+        run: |
+          set -ex
+          cmake --build build-android-cli --target crispasr-cli -j"$(nproc)"
+          echo "== built binaries =="
+          find build-android-cli -maxdepth 3 -type f -name 'crispasr*' -exec ls -lh {} \; || true
+
+      # ---------------- Route B: official script -> libcrispasr.so (SRS FR-03) ----------------
+      - name: 'Route B: official build-android.sh (libcrispasr.so)'
+        if: ${{ inputs.build_so != false }}
+        run: |
+          set -ex
+          ./build-android.sh --abi arm64-v8a
+          ls -lh build-android/arm64-v8a/src/libcrispasr.so
+
+      # ---------------- Verify: ELF arch gate + strip (SRS FR-02) ----------------
+      - name: 'Route A: verify AArch64 ELF and strip'
+        if: ${{ inputs.build_cli != false }}
+        run: |
+          set -e
+          CLI=$(find build-android-cli -type f -name crispasr | head -1)
+          test -n "$CLI" || { echo "FATAL: crispasr binary not found"; exit 1; }
+          echo "CLI=$CLI" >> "$GITHUB_ENV"
+          readelf -h "$CLI" | grep -E 'Class:|Machine:|Type:'
+          readelf -h "$CLI" | grep -q 'Machine:.*AArch64' || { echo "FATAL: not an AArch64 binary"; exit 1; }
+          "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip" "$CLI"
+          ls -lh "$CLI"
+
+      # ---------------- QEMU smoke: --version / --list-backends (best effort) ----------------
+      - name: 'QEMU smoke test (best effort, non-blocking)'
+        if: ${{ inputs.build_cli != false && inputs.qemu_smoke != false }}
+        continue-on-error: true
+        run: |
+          set -x
+          command -v qemu-aarch64-static >/dev/null 2>&1 || \
+            (sudo apt-get update -qq && sudo apt-get install -y -qq qemu-user-static)
+          SYSROOT="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/sysroot"
+          CLI="$CLI"
+          echo "===== --version ====="
+          qemu-aarch64-static -L "$SYSROOT" "$CLI" --version 2>&1 | head -5 || true
+          echo "===== --list-backends (head) ====="
+          qemu-aarch64-static -L "$SYSROOT" "$CLI" --list-backends 2>&1 | head -100 || true
+          echo "===== mimo-asr backend check ====="
+          qemu-aarch64-static -L "$SYSROOT" "$CLI" --list-backends 2>&1 | grep -i mimo || \
+            echo "WARN: mimo-asr not listed (check full --list-backends output above)"
+
+      # ---------------- Package artifacts (SRS D1/D2/D3) ----------------
+      - name: 'Package Route A artifact (CLI + sha256 + build info)'
+        if: ${{ inputs.build_cli != false }}
+        run: |
+          set -e
+          mkdir -p dist-cli
+          cp "$CLI" dist-cli/crispasr-arm64-v8a
+          (cd dist-cli && sha256sum crispasr-arm64-v8a > crispasr-arm64-v8a.sha256)
+          {
+            echo "CrispASR Android arm64-v8a prototype build (Route A: static CLI)"
+            echo "date-utc:   $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo "commit:     $(git rev-parse HEAD)"
+            echo "version:    $(cat VERSION 2>/dev/null)"
+            echo "runner:     $(uname -a)"
+            echo "ndk:        $(grep Pkg.Revision "$ANDROID_NDK_HOME/source.properties")"
+            echo "cmake:      $(cmake --version | head -1)"
+            echo ""
+            echo "configure (Route A):"
+            echo "  cmake -S . -B build-android-cli -DCMAKE_TOOLCHAIN_FILE=\$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake \\"
+            echo "    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-24 -DCMAKE_BUILD_TYPE=Release \\"
+            echo "    -DBUILD_SHARED_LIBS=OFF -DCRISPASR_BUILD_EXAMPLES=ON -DCRISPASR_BUILD_TESTS=OFF -DCRISPASR_OPUS_FETCH=ON"
+            echo "build: cmake --build build-android-cli --target crispasr-cli -j\$(nproc)"
+            echo ""
+            echo "deploy on device:"
+            echo "  adb push dist-cli/crispasr-arm64-v8a /data/local/tmp/mimo/crispasr"
+            echo "  adb shell chmod +x /data/local/tmp/mimo/crispasr"
+            echo "  adb shell /data/local/tmp/mimo/crispasr --version"
+            echo "  adb shell /data/local/tmp/mimo/crispasr --list-backends | grep mimo-asr"
+          } > dist-cli/BUILD-INFO.txt
+          cat dist-cli/crispasr-arm64-v8a.sha256
+          cat dist-cli/BUILD-INFO.txt
+
+      - name: 'Upload Route A artifact'
+        if: ${{ inputs.build_cli != false }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: crispasr-cli-arm64-v8a
+          path: dist-cli/
+          if-no-files-found: error
+
+      - name: 'Package Route B artifact (libcrispasr.so + sha256)'
+        if: ${{ inputs.build_so != false }}
+        run: |
+          set -e
+          SO=build-android/arm64-v8a/src/libcrispasr.so
+          test -f "$SO" || { echo "FATAL: libcrispasr.so not found"; exit 1; }
+          mkdir -p dist-so
+          cp "$SO" dist-so/libcrispasr-arm64-v8a.so
+          (cd dist-so && sha256sum libcrispasr-arm64-v8a.so > libcrispasr-arm64-v8a.so.sha256)
+          {
+            echo "CrispASR Android arm64-v8a prototype build (Route B: shared lib)"
+            echo "date-utc:   $(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+            echo "commit:     $(git rev-parse HEAD)"
+            echo "version:    $(cat VERSION 2>/dev/null)"
+            echo "ndk:        $(grep Pkg.Revision "$ANDROID_NDK_HOME/source.properties")"
+            echo "cmake:      $(cmake --version | head -1)"
+            echo "script:     ./build-android.sh --abi arm64-v8a (official, CPU, Vulkan off)"
+          } > dist-so/BUILD-INFO.txt
+          ls -lh dist-so/
+          cat dist-so/libcrispasr-arm64-v8a.so.sha256
+
+      - name: 'Upload Route B artifact'
+        if: ${{ inputs.build_so != false }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: crispasr-lib-arm64-v8a
+          path: dist-so/
+          if-no-files-found: error
+
+      # ---------------- Public prerelease (unauthenticated download fallback) ----------------
+      # The fork is public: release assets are downloadable without any token,
+      # which keeps the artifact retrieval path alive even if the CLI app token
+      # is short-lived (expiring user tokens, see SRS workaround notes).
+      - name: 'Publish prerelease with binaries'
+        run: |
+          set -e
+          shopt -s nullglob
+          files=(dist-cli/crispasr-arm64-v8a dist-cli/crispasr-arm64-v8a.sha256 dist-cli/BUILD-INFO.txt \
+                 dist-so/libcrispasr-arm64-v8a.so dist-so/libcrispasr-arm64-v8a.so.sha256 dist-so/BUILD-INFO.txt)
+          exist=()
+          for f in "${files[@]}"; do [ -f "$f" ] && exist+=("$f"); done
+          if [ ${#exist[@]} -eq 0 ]; then echo "nothing to publish"; exit 0; fi
+          printf '%s\n' "${exist[@]}"
+          echo "TAG=prototype-arm64-${{ github.run_number }}" >> "$GITHUB_ENV"
+
+      - name: 'Upload release assets'
+        if: ${{ env.TAG != '' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG }}
+          prerelease: true
+          files: |
+            dist-cli/crispasr-arm64-v8a
+            dist-cli/crispasr-arm64-v8a.sha256
+            dist-cli/BUILD-INFO.txt
+            dist-so/libcrispasr-arm64-v8a.so
+            dist-so/libcrispasr-arm64-v8a.so.sha256
+            dist-so/BUILD-INFO.txt
