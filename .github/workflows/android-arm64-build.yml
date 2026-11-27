@@ -6,8 +6,8 @@ name: Android arm64-v8a build (MiMo-ASR prototype)
 # Route B: official build-android.sh -> libcrispasr.so
 #          (form-factor check for future Flutter/JNI FFI integration).
 # CPU baseline only (GGML_VULKAN=OFF) per prototype SRS section 7.1.
-# Note: input conditions use `!= false` so push-triggered runs (no inputs
-# context) execute every step, while dispatch runs can still toggle them.
+# Note: build steps gate on `github.event_name == 'push' || inputs.X` so the
+# push bootstrap runs everything while dispatch runs can still toggle steps.
 
 on:
   workflow_dispatch:
@@ -60,7 +60,7 @@ jobs:
 
       # ---------------- Route A: static CLI (main line, SRS FR-02) ----------------
       - name: 'Route A: configure static CLI build'
-        if: ${{ inputs.build_cli != false }}
+        if: ${{ github.event_name == 'push' || inputs.build_cli }}
         run: |
           set -ex
           cmake -S . -B build-android-cli \
@@ -74,7 +74,7 @@ jobs:
             -DCRISPASR_OPUS_FETCH=ON
 
       - name: 'Route A: build crispasr CLI target'
-        if: ${{ inputs.build_cli != false }}
+        if: ${{ github.event_name == 'push' || inputs.build_cli }}
         run: |
           set -ex
           cmake --build build-android-cli --target crispasr-cli -j"$(nproc)"
@@ -83,7 +83,7 @@ jobs:
 
       # ---------------- Route B: official script -> libcrispasr.so (SRS FR-03) ----------------
       - name: 'Route B: official build-android.sh (libcrispasr.so)'
-        if: ${{ inputs.build_so != false }}
+        if: ${{ github.event_name == 'push' || inputs.build_so }}
         run: |
           set -ex
           ./build-android.sh --abi arm64-v8a
@@ -91,7 +91,7 @@ jobs:
 
       # ---------------- Verify: ELF arch gate + strip (SRS FR-02) ----------------
       - name: 'Route A: verify AArch64 ELF and strip'
-        if: ${{ inputs.build_cli != false }}
+        if: ${{ github.event_name == 'push' || inputs.build_cli }}
         run: |
           set -e
           CLI=$(find build-android-cli -type f -name crispasr | head -1)
@@ -104,7 +104,7 @@ jobs:
 
       # ---------------- QEMU smoke: --version / --list-backends (best effort) ----------------
       - name: 'QEMU smoke test (best effort, non-blocking)'
-        if: ${{ inputs.build_cli != false && inputs.qemu_smoke != false }}
+        if: ${{ (github.event_name == 'push' || inputs.build_cli) && (github.event_name == 'push' || inputs.qemu_smoke) }}
         continue-on-error: true
         run: |
           set -x
@@ -122,7 +122,7 @@ jobs:
 
       # ---------------- Package artifacts (SRS D1/D2/D3) ----------------
       - name: 'Package Route A artifact (CLI + sha256 + build info)'
-        if: ${{ inputs.build_cli != false }}
+        if: ${{ github.event_name == 'push' || inputs.build_cli }}
         run: |
           set -e
           mkdir -p dist-cli
@@ -153,7 +153,7 @@ jobs:
           cat dist-cli/BUILD-INFO.txt
 
       - name: 'Upload Route A artifact'
-        if: ${{ inputs.build_cli != false }}
+        if: ${{ github.event_name == 'push' || inputs.build_cli }}
         uses: actions/upload-artifact@v4
         with:
           name: crispasr-cli-arm64-v8a
@@ -161,7 +161,7 @@ jobs:
           if-no-files-found: error
 
       - name: 'Package Route B artifact (libcrispasr.so + sha256)'
-        if: ${{ inputs.build_so != false }}
+        if: ${{ github.event_name == 'push' || inputs.build_so }}
         run: |
           set -e
           SO=build-android/arm64-v8a/src/libcrispasr.so
@@ -182,7 +182,7 @@ jobs:
           cat dist-so/libcrispasr-arm64-v8a.so.sha256
 
       - name: 'Upload Route B artifact'
-        if: ${{ inputs.build_so != false }}
+        if: ${{ github.event_name == 'push' || inputs.build_so }}
         uses: actions/upload-artifact@v4
         with:
           name: crispasr-lib-arm64-v8a
