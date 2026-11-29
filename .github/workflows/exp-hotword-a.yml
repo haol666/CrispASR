@@ -45,7 +45,8 @@ jobs:
             --codec models/mimo-tokenizer-q4_k.gguf \
             --testset exp/testset \
             --scope "${{ inputs.scope || 'pilot' }}" \
-            --groups "${{ inputs.groups || 'base,ask50,asknative,askshort' }}" \
+            --groups-file exp/groups.tsv \
+            --retry 1 \
             --parallel "${{ inputs.n_parallel || '1' }}"
       - name: Evaluate
         run: python3 exp/scripts/eval.py --testset exp/testset --results results --out results/summary.csv
