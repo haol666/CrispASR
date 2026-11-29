@@ -44,7 +44,7 @@ jobs:
             --model models/mimo-asr-q4_k.gguf \
             --codec models/mimo-tokenizer-q4_k.gguf \
             --testset exp/testset \
-            --scope "${{ inputs.scope || 'pilot' }}" \
+            --scope "${{ inputs.scope || 'full' }}" \
             --groups-file exp/groups.tsv \
             --retry 1 \
             --parallel "${{ inputs.n_parallel || '1' }}"
