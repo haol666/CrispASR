@@ -1,6 +1,5 @@
-# v5 全量组配置：全部带 -l zh（语言标签是消除空输出的关键开关）
+# v6 精简组配置：去掉 1472 词全量组（CPU 上 prompt 预填充分钟级，会拖垮整轮）
 # 组名|ask文件名（- 表示无 ask）|额外 CLI 参数
 base_zh|-|-l zh
 askshort_zh|askshort|-l zh
 asknative_zh|asknative|-l zh
-askfull_zh|askfull|-l zh

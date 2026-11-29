@@ -49,10 +49,14 @@ jobs:
             --retry 1 \
             --parallel "${{ inputs.n_parallel || '1' }}"
       - name: Evaluate
-        run: python3 exp/scripts/eval.py --testset exp/testset --results results --out results/summary.csv
+        if: always()
+        run: python3 exp/scripts/eval.py --testset exp/testset --results results --out results/summary.csv || true
       - name: Show summary
+        if: always()
         run: cat results/summary.csv || true
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
           name: exp-results
           path: results/
+          if-no-files-found: warn
