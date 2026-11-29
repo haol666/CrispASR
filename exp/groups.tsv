@@ -1,6 +1,6 @@
-# 组名|ask文件名（- 表示无 ask）|额外 CLI 参数（空格分隔，可空）
-base|-|
-asknative|asknative|
+# v5 全量组配置：全部带 -l zh（语言标签是消除空输出的关键开关）
+# 组名|ask文件名（- 表示无 ask）|额外 CLI 参数
+base_zh|-|-l zh
+askshort_zh|askshort|-l zh
 asknative_zh|asknative|-l zh
-asknative_tp0|asknative|-tp 0
-asknative_zh_tp0|asknative|-l zh -tp 0
+askfull_zh|askfull|-l zh

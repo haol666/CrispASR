@@ -7,7 +7,7 @@ on:
     inputs:
       scope:
         description: 'pilot | full'
-        default: 'pilot'
+        default: 'full'
       groups:
         description: 'comma list: base,ask50,asknative,askshort,askplace,askfull'
         default: 'base,ask50,asknative,askshort'
