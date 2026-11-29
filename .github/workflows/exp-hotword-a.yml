@@ -1,5 +1,8 @@
 name: exp-hotword-A
 on:
+  push:
+    branches:
+      - exp/hotword-a
   workflow_dispatch:
     inputs:
       scope:
@@ -41,9 +44,9 @@ jobs:
             --model models/mimo-asr-q4_k.gguf \
             --codec models/mimo-tokenizer-q4_k.gguf \
             --testset exp/testset \
-            --scope "${{ inputs.scope }}" \
-            --groups "${{ inputs.groups }}" \
-            --parallel "${{ inputs.n_parallel }}"
+            --scope "${{ inputs.scope || 'pilot' }}" \
+            --groups "${{ inputs.groups || 'base,ask50' }}" \
+            --parallel "${{ inputs.n_parallel || '1' }}"
       - name: Evaluate
         run: python3 exp/scripts/eval.py --testset exp/testset --results results --out results/summary.csv
       - name: Show summary
