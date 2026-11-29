@@ -1,0 +1,54 @@
+name: exp-hotword-A
+on:
+  workflow_dispatch:
+    inputs:
+      scope:
+        description: 'pilot | full'
+        default: 'pilot'
+      groups:
+        description: 'comma list: base,ask50,askplace,askfull'
+        default: 'base,ask50'
+      n_parallel:
+        description: 'parallel transcribe processes (1-2)'
+        default: '1'
+jobs:
+  exp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Build CrispASR (CPU)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build -j"$(nproc)"
+          ls -la build/bin/crispasr
+      - name: Download models
+        run: |
+          mkdir -p models
+          curl -fL --retry 3 --retry-delay 5 -o models/mimo-asr-q4_k.gguf \
+            https://huggingface.co/cstr/mimo-asr-GGUF/resolve/main/mimo-asr-q4_k.gguf
+          curl -fL --retry 3 --retry-delay 5 -o models/mimo-tokenizer-q4_k.gguf \
+            https://huggingface.co/cstr/mimo-tokenizer-GGUF/resolve/main/mimo-tokenizer-q4_k.gguf
+          ls -la models/
+      - name: Prepare ask prompts
+        run: python3 exp/scripts/make_ask.py --hotwords exp/hotwords-v0.1.csv --outdir exp/ask
+      - name: Run experiment
+        run: |
+          bash exp/scripts/exp_run.sh \
+            --bin build/bin/crispasr \
+            --model models/mimo-asr-q4_k.gguf \
+            --codec models/mimo-tokenizer-q4_k.gguf \
+            --testset exp/testset \
+            --scope "${{ inputs.scope }}" \
+            --groups "${{ inputs.groups }}" \
+            --parallel "${{ inputs.n_parallel }}"
+      - name: Evaluate
+        run: python3 exp/scripts/eval.py --testset exp/testset --results results --out results/summary.csv
+      - name: Show summary
+        run: cat results/summary.csv || true
+      - uses: actions/upload-artifact@v4
+        with:
+          name: exp-results
+          path: results/
