@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Phase A 实验：多组 × 多句 转写，产出 results/<group>/<id>.txt + timings.csv
 set -u
-BIN=""; MODEL=""; CODEC=""; TESTSET=""; SCOPE="pilot"; GROUPS="base,ask50"; PARALLEL=1
+BIN=""; MODEL=""; CODEC=""; TESTSET=""; SCOPE="pilot"; GRP_LIST="base,ask50"; PARALLEL=1
 while [[ $# -gt 0 ]]; do
   case $1 in
     --bin) BIN=$2;; --model) MODEL=$2;; --codec) CODEC=$2;; --testset) TESTSET=$2;;
-    --scope) SCOPE=$2;; --groups) GROUPS=$2;; --parallel) PARALLEL=$2;;
+    --scope) SCOPE=$2;; --groups) GRP_LIST=$2;; --parallel) PARALLEL=$2;;
   esac; shift 2
 done
 [ -x "$BIN" ] || { echo "bin not found: $BIN"; exit 1; }
@@ -41,7 +41,7 @@ run_one() {
   echo "  [$grp] $id rc=$rc ${dur}s -> $(head -c 80 "$out" | tr '\n' ' ')"
 }
 
-IFS=',' read -ra GLIST <<< "$GROUPS"
+IFS=',' read -ra GLIST <<< "$GRP_LIST"
 echo "scope=$SCOPE groups=${GLIST[*]} parallel=$PARALLEL"
 echo "group,id,rc,seconds" > results/timings.csv
 
