@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""评测：专名KER / 句级CER / 误插率 / 耗时，按组汇总"""
-import argparse, csv, os, re, glob, json
+"""评测：专名KER / 句级CER / 空输出率 / 误插率 / 耗时，按组汇总。
+KER 拆两个口径：raw（空输出按全错计）与 nonempty（仅统计有输出的句）。"""
+import argparse, csv, os, re, glob
 
 def norm(s):
     return re.sub(r"[\s\W]+", "", s or "")
@@ -9,7 +10,6 @@ def norm(s):
 def cer(ref, hyp):
     r, h = norm(ref), norm(hyp)
     if not r: return 0.0
-    # 简易 Levenshtein
     dp = list(range(len(h) + 1))
     for i in range(1, len(r) + 1):
         prev, dp[0] = dp[0], i
@@ -39,39 +39,55 @@ def main():
             timings[(r["group"], r["id"])] = (int(r["rc"]), float(r["seconds"]))
 
     groups = sorted(os.path.basename(p) for p in glob.glob(os.path.join(a.results, "*")) if os.path.isdir(p))
-    rows, detail = [], []
+    rows = []
     for g in groups:
-        hot_tot = hot_err = 0
-        cer_sum = n_cer = 0
+        n_all = n_empty = 0
+        hot_tot = hot_err = hot_tot_ne = hot_err_ne = 0
+        cer_sum = n_cer = cer_ne = n_cer_ne = 0
         ins_tot = ins_hit = 0
         t_sum = t_n = 0
+        empties = []
         for f in glob.glob(os.path.join(a.results, g, "*.txt")):
             sid = os.path.basename(f)[:-4]
             if sid not in man: continue
             m = man[sid]
-            hyp = open(f, encoding="utf-8", errors="ignore").read()
+            hyp = open(f, encoding="utf-8", errors="ignore").read().strip()
+            empty = (len(hyp) == 0)
+            n_all += 1
+            if empty:
+                n_empty += 1; empties.append(sid)
             hyp_n = norm(hyp)
-            ref_n = norm(m["text"])
             if m["type"] == "hot":
+                wrong = 0; tot = 0
                 for w in m["hotwords_or_trap_note"].split("|"):
                     if not w: continue
-                    hot_tot += 1
-                    if norm(w) not in hyp_n: hot_err += 1
-                cer_sum += cer(m["text"], hyp); n_cer += 1
+                    tot += 1
+                    if norm(w) not in hyp_n: wrong += 1
+                hot_tot += tot; hot_err += wrong
+                if not empty:
+                    hot_tot_ne += tot; hot_err_ne += wrong
+                c = cer(m["text"], hyp)
+                cer_sum += c; n_cer += 1
+                if not empty:
+                    cer_ne += c; n_cer_ne += 1
             else:
                 ins_tot += 1
                 if any(norm(w) and norm(w) in hyp_n for w in inj): ins_hit += 1
                 cer_sum += cer(m["text"], hyp); n_cer += 1
+                if not empty:
+                    cer_ne += cer(m["text"], hyp); n_cer_ne += 1
             if (g, sid) in timings:
                 t_sum += timings[(g, sid)][1]; t_n += 1
         rows.append({
-            "group": g, "n": len(glob.glob(os.path.join(a.results, g, "*.txt"))),
+            "group": g, "n": n_all,
+            "空输出": f"{n_empty}/{n_all}",
             "hot_KER%": round(hot_err / hot_tot * 100, 1) if hot_tot else "",
-            "hot_tot": hot_tot, "hot_err": hot_err,
+            "KER_非空%": round(hot_err_ne / hot_tot_ne * 100, 1) if hot_tot_ne else "",
             "CER%": round(cer_sum / n_cer * 100, 1) if n_cer else "",
+            "CER_非空%": round(cer_ne / n_cer_ne * 100, 1) if n_cer_ne else "",
             "误插率%": round(ins_hit / ins_tot * 100, 1) if ins_tot else "",
-            "误插句数": f"{ins_hit}/{ins_tot}",
             "平均耗时s": round(t_sum / t_n, 1) if t_n else "",
+            "空输出清单": ",".join(empties) or "-",
         })
     os.makedirs(os.path.dirname(a.out), exist_ok=True)
     with open(a.out, "w", encoding="utf-8-sig", newline="") as fh:

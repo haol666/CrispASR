@@ -9,8 +9,8 @@ on:
         description: 'pilot | full'
         default: 'pilot'
       groups:
-        description: 'comma list: base,ask50,askplace,askfull'
-        default: 'base,ask50'
+        description: 'comma list: base,ask50,asknative,askshort,askplace,askfull'
+        default: 'base,ask50,asknative,askshort'
       n_parallel:
         description: 'parallel transcribe processes (1-2)'
         default: '1'
@@ -45,7 +45,7 @@ jobs:
             --codec models/mimo-tokenizer-q4_k.gguf \
             --testset exp/testset \
             --scope "${{ inputs.scope || 'pilot' }}" \
-            --groups "${{ inputs.groups || 'base,ask50' }}" \
+            --groups "${{ inputs.groups || 'base,ask50,asknative,askshort' }}" \
             --parallel "${{ inputs.n_parallel || '1' }}"
       - name: Evaluate
         run: python3 exp/scripts/eval.py --testset exp/testset --results results --out results/summary.csv
